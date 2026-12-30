@@ -20,7 +20,7 @@ from re_agent.core.models import (
     XRef,
 )
 from re_agent.utils.address import normalize_address
-from re_agent.utils.text import has_fp_asm
+from re_agent.utils.text import count_asm_calls, has_fp_asm
 
 
 class GhidraExportsBackend(StubBackend):
@@ -171,9 +171,7 @@ class GhidraExportsBackend(StubBackend):
             return None
         lines = value if isinstance(value, list) else str(value).splitlines()
         text = "\n".join(str(line) for line in lines)
-        import re
-
-        calls = sum(bool(re.search(r"\b(?:CALL|BL|BLR)\b", str(line), re.I)) for line in lines)
+        calls = count_asm_calls(str(line) for line in lines)
         return AsmResult(target, text, len(lines), calls, has_fp_asm(text))
 
     def search(self, pattern: str) -> list[FunctionEntry]:

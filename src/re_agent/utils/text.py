@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 # ---------------------------------------------------------------------------
 # Compiled regex patterns
@@ -12,6 +13,11 @@ COMMENT_LINE_RE: re.Pattern[str] = re.compile(r"//.*")
 TOKEN_CALL_RE: re.Pattern[str] = re.compile(r"\b([A-Za-z_][A-Za-z0-9_:]*)\s*\(")
 CONTROL_FLOW_RE: re.Pattern[str] = re.compile(r"\b(if|for|while|switch|do|goto)\b")
 ASM_LINE_RE: re.Pattern[str] = re.compile(r"^[0-9a-fA-F]{8}\s+([A-Z]+)")
+# ``CALL`` is always a call. ``BL`` and ``BLR`` are call mnemonics as well, but
+# ``BL`` is also an x86 byte register and a bare ``BLR`` is the PowerPC return.
+# As an operand ``BL`` is followed by a comma, a ``;`` comment or the end of the
+# line, and the plain return takes no operand, so only those forms are left out.
+ASM_CALL_RE: re.Pattern[str] = re.compile(r"\bCALL\b|\bBLR\b(?!\s*$)|\bBL\b(?!\s*(?:[,;]|$))", re.I)
 
 # ---------------------------------------------------------------------------
 # Token sets
@@ -139,6 +145,15 @@ def parse_asm_line_op(line: str) -> str | None:
     if m:
         return m.group(1)
     return None
+
+
+def count_asm_calls(lines: Iterable[str]) -> int:
+    """Count the disassembly lines that are call instructions.
+
+    A register operand such as the x86 ``BL`` in ``MOV BL,0x1`` is not a call,
+    and neither is a bare ``blr``, the PowerPC return.
+    """
+    return sum(1 for line in lines if ASM_CALL_RE.search(line))
 
 
 def has_fp_asm(instructions: str) -> bool:
