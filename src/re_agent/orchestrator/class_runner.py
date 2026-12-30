@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import os
+import re
 import shutil
 import sys
 import tempfile
@@ -99,6 +101,32 @@ def _reverse_class(
     return results
 
 
+def _project_root_pattern(root: Path) -> re.Pattern[str]:
+    """Match ``root`` unless the next character continues its last name.
+
+    That keeps a sibling such as ``app-tools`` from being taken for ``app``.
+    On Windows a database may spell the same directory with either separator
+    and any letter case, so both are accepted there.
+    """
+    parts = [re.escape(part) for part in root.as_posix().rstrip("/").split("/")]
+    end = r"(?![\w.+~@#-])"
+    if os.name == "nt":
+        return re.compile(r"[\\/]".join(parts) + end, re.IGNORECASE)
+    return re.compile("/".join(parts) + end)
+
+
+def _remap_project_paths(value: object, root: re.Pattern[str], scratch: Path) -> object:
+    """Point project paths in parsed compilation-database data at ``scratch``."""
+    if isinstance(value, str):
+        # A callable keeps backslashes in the replacement literal.
+        return root.sub(lambda match: str(scratch) if "\\" in match.group() else scratch.as_posix(), value)
+    if isinstance(value, list):
+        return [_remap_project_paths(item, root, scratch) for item in value]
+    if isinstance(value, dict):
+        return {key: _remap_project_paths(item, root, scratch) for key, item in value.items()}
+    return value
+
+
 def _promote(result: ReversalResult, config: ReAgentConfig) -> None:
     source_root = Path(config.project_profile.source_root)
     indexer = SourceIndexer(source_root, config.project_profile)
@@ -143,9 +171,11 @@ def reverse_class(
         isolated.project_profile.source_root = str(scratch / relative_source)
         if config.project_profile.compilation_database:
             database = json.loads(Path(config.project_profile.compilation_database).read_text(encoding="utf-8"))
-            remapped = json.dumps(database).replace(str(original), str(scratch))
+            # Remap the parsed entries: in serialized JSON a Windows path has
+            # escaped backslashes and would never match the project root.
+            remapped = _remap_project_paths(database, _project_root_pattern(original), scratch)
             database_path = scratch / ".re-agent-compile_commands.json"
-            database_path.write_text(remapped, encoding="utf-8")
+            database_path.write_text(json.dumps(remapped), encoding="utf-8")
             isolated.project_profile.compilation_database = str(database_path)
         isolated.output.report_dir = str(Path(config.output.report_dir).resolve())
         isolated.output.log_dir = str(Path(config.output.log_dir).resolve()) if config.output.log_dir else ""
